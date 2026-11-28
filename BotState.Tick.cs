@@ -37,7 +37,7 @@ public partial class BotState
             // Door Stuck Fix
             bool inDoorCooldown = _doorEventCooldown.TryGetValue(idx, out float doorCooldownEnd) && now < doorCooldownEnd;
 
-            UpdateBotBehavior(bot, now);
+            UpdateBotBehavior(idx, bot, now);
             bool curIsAttacking = UpdateBotCombat(player, pawn, bot, idx);
             if (!UpdateBotMovement(pawn, bot, idx, curIsAttacking, inDoorCooldown))
                 continue;

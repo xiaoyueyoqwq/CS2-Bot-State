@@ -1,5 +1,17 @@
 # CS2-Smarter-Bot
 CS2-Smarter-Bot is a plugin based on CounterStrikeSharp that aims to make bots smarter.
+
+This xiaoyueyoqwq fork carries deployment-specific behavior patches on top of upstream v1.10.6. The loaded plugin version is `1.10.6+fork.1`.
+
+Relative to upstream v1.10.6 this fork adds:
+
+1. Optional idle-repath interval (`EnableCustomIdleRepath`, default off = native 5s)
+2. Stop clearing `IsWaitingBehindFriend` / `PoliteTimer` every tick
+3. Per-round unique first-shot reaction delay (`EnableReactionDelay`, default 180-300ms ±5%)
+4. Optional stuck-loop break (`EnableStuckLoopBreak`): stop per-tick jump-timer wipes while stuck, skip air crouch-boost, and abandon LookAt after repeated failed unstuck bumps
+
+The upstream direct BotController usercmd-suppression calls are retained because the deployment uses BotController v0.9.2 or newer.
+
 # Requirement
 
 [CS2-Bot-Controller](https://github.com/XBribo/CS2-Bot-Controller)

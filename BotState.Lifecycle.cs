@@ -118,6 +118,8 @@ public partial class BotState
         ResetWeaponsRoundState();
         ResetBombRoundState();
         ResetFlashbangRoundState();
+        ResetReactionRoundState();
+        AssignReactionMsForAllBots();
         return HookResult.Continue;
     }
 

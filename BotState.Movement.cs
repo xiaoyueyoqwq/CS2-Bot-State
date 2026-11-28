@@ -18,6 +18,7 @@ public partial class BotState
     private readonly Dictionary<int, bool> _stuckJumpDone = new();
     private readonly Dictionary<int, int> _stuckJumpCount = new();
     private readonly Dictionary<int, float> _stuckMaxSpeed = new();
+    private readonly Dictionary<int, float> _stuckAbandonUntil = new();
     private readonly Dictionary<int, float> _idleStartTime = new();
     private readonly Dictionary<int, float> _lastRepathTime = new();
 
@@ -85,7 +86,8 @@ public partial class BotState
             _lastForwardDir[idx] = currentFwd > 0f ? 1f : -1f;
         }
 
-        if (inAir)
+        bool breakStuckLoop = Config.EnableStuckLoopBreak && bot.IsStuck;
+        if (inAir && !breakStuckLoop)
         {
             if (!pawn.IsDefusing)
             {
@@ -156,19 +158,22 @@ public partial class BotState
             ref bool isRunning = ref bot.IsRunning;
             isRunning = true;
 
-            ref float jumpTimestamp = ref bot.JumpTimestamp;
-            jumpTimestamp = 0.0f;
+            if (!Config.EnableStuckLoopBreak)
+            {
+                ref float jumpTimestamp = ref bot.JumpTimestamp;
+                jumpTimestamp = 0.0f;
 
-            CountdownTimer stuckJumpTimer = bot.StuckJumpTimer;
+                CountdownTimer stuckJumpTimer = bot.StuckJumpTimer;
 
-            ref float stuckduration = ref stuckJumpTimer.Duration;
-            stuckduration = 0.0f;
+                ref float stuckduration = ref stuckJumpTimer.Duration;
+                stuckduration = 0.0f;
 
-            ref float stucktimestamp = ref stuckJumpTimer.Timestamp;
-            stucktimestamp = Server.CurrentTime;
+                ref float stucktimestamp = ref stuckJumpTimer.Timestamp;
+                stucktimestamp = Server.CurrentTime;
 
-            ref float stucktimescale = ref stuckJumpTimer.Timescale;
-            stucktimescale = 1.0f;
+                ref float stucktimescale = ref stuckJumpTimer.Timescale;
+                stucktimescale = 1.0f;
+            }
 
             // Manual Stuck State
             float speed2D = MathF.Sqrt(
@@ -205,10 +210,10 @@ public partial class BotState
 
                 _stuckJumpDone[idx] = true;
 
-                int jumpCount = _stuckJumpCount.GetValueOrDefault(idx);
-                _stuckJumpCount[idx] = jumpCount + 1;
+                int jumpCount = _stuckJumpCount.GetValueOrDefault(idx) + 1;
+                _stuckJumpCount[idx] = jumpCount;
 
-                float sideSign = (jumpCount % 2 == 0) ? 1f : -1f;
+                float sideSign = ((jumpCount - 1) % 2 == 0) ? 1f : -1f;
                 float offsetRad = 30f * MathF.PI / 180f * sideSign;
                 float baseYaw = pawn.EyeAngles.Y * MathF.PI / 180f;
                 float backYaw = baseYaw + MathF.PI + offsetRad;
@@ -227,10 +232,22 @@ public partial class BotState
                 ref float repathtimescale = ref repathTimer.Timescale;
                 repathtimescale = 1.0f;
 
-                // Reset
+                if (Config.EnableStuckLoopBreak
+                    && jumpCount >= _stuckAbandonAfter
+                    && now >= _stuckAbandonUntil.GetValueOrDefault(idx))
+                {
+                    AbandonStuckLook(bot);
+                    _stuckAbandonUntil[idx] = now + StuckAbandonCooldownSeconds;
+                    _stuckJumpCount[idx] = 0;
+                }
+
+                // Reset the bump window. With loop-break on, allow another
+                // bump after 1-3s instead of waiting for IsStuck to clear.
                 _stuckStartTime[idx] = now;
                 _stuckStartPos[idx] = (curPos.X, curPos.Y);
                 _stuckMaxSpeed[idx] = 0f;
+                if (Config.EnableStuckLoopBreak)
+                    _stuckJumpDone[idx] = false;
             }
         }
         else
@@ -239,9 +256,11 @@ public partial class BotState
             _stuckStartTime.Remove(idx);
             _stuckStartPos.Remove(idx);
             _stuckJumpDone.Remove(idx);
+            _stuckJumpCount.Remove(idx);
             _stuckMaxSpeed.Remove(idx);
+            _stuckAbandonUntil.Remove(idx);
 
-            // Idle repath: if speed < 5 for 5s, force a repath
+            // Idle repath: if speed < 5 for the configured threshold, force a repath
             float speed2DIdle = MathF.Sqrt(
                 pawn.AbsVelocity.X * pawn.AbsVelocity.X +
                 pawn.AbsVelocity.Y * pawn.AbsVelocity.Y);
@@ -254,7 +273,9 @@ public partial class BotState
                 float idleElapsed = now - _idleStartTime[idx];
                 float lastRepath = _lastRepathTime.GetValueOrDefault(idx, -999f);
 
-                if (idleElapsed >= 5f && now - lastRepath >= 5f && !curIsAttacking && !pawn.IsDefusing)
+                if (idleElapsed >= _idleRepathSeconds
+                    && now - lastRepath >= _idleRepathSeconds
+                    && !curIsAttacking && !pawn.IsDefusing)
                 {
                     ref bool isCrouching = ref bot.IsCrouching;
                     isCrouching = false;
@@ -281,6 +302,23 @@ public partial class BotState
             }
         }
 
+    }
+
+    private static void AbandonStuckLook(CCSBot bot)
+    {
+        ref float lookDuration = ref bot.LookAtSpotDuration;
+        lookDuration = 0f;
+
+        ref int checkedHidingSpotCount = ref bot.CheckedHidingSpotCount;
+        checkedHidingSpotCount++;
+
+        CountdownTimer repathTimer = bot.RepathTimer;
+        ref float repathduration = ref repathTimer.Duration;
+        repathduration = 0.0f;
+        ref float repathtimestamp = ref repathTimer.Timestamp;
+        repathtimestamp = Server.CurrentTime;
+        ref float repathtimescale = ref repathTimer.Timescale;
+        repathtimescale = 1.0f;
     }
 
     // Retains the Inferno sewer-specific repath adjustment.
@@ -324,6 +362,7 @@ public partial class BotState
         _stuckJumpDone.Clear();
         _stuckJumpCount.Clear();
         _stuckMaxSpeed.Clear();
+        _stuckAbandonUntil.Clear();
         _idleStartTime.Clear();
         _lastRepathTime.Clear();
         _cachedInAir.Clear();
