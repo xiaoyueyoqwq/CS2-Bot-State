@@ -15,6 +15,7 @@ public partial class BotState
     private readonly Dictionary<int, int> _reactionEpisode = new();
     private readonly Dictionary<int, int> _reactionLoggedEpisode = new();
     private readonly Dictionary<int, float> _reactionUnmatchedFireLogAt = new();
+    private readonly Dictionary<int, float> _enemyVisibleLostAt = new();
     private int _reactionEpisodeSequence;
 
     // Resets the Bot's look-around bookkeeping so it can reacquire threats
@@ -204,21 +205,30 @@ public partial class BotState
         int assignedMs = AssignReactionMs(idx);
         bool visible = bot.IsEnemyVisible;
         bool wasVisible = _prevEnemyVisible.GetValueOrDefault(idx, false);
+        int suppressionMs = Config.ReactionDelay?.ReacquireSuppressionMilliseconds ?? 0;
+        float suppressionSeconds = suppressionMs / 1000f;
 
         if (visible && !wasVisible)
         {
             float jitter = 1f + ((float)_random.NextDouble() * 2f - 1f) * jitterFrac;
             float nextReadyAt = now + assignedMs / 1000f * jitter;
             _fireReadyAt[idx] = nextReadyAt;
+            double invisibleForMs = -1.0;
+            bool prearmed = false;
+            if (_enemyVisibleLostAt.Remove(idx, out float visibleLostAt))
+            {
+                invisibleForMs = Math.Round((now - visibleLostAt) * 1000f, 1);
+                prearmed = suppressionMs > 0 && invisibleForMs <= suppressionMs;
+            }
             if (Config.EnableReactionDelayDiagnostics)
             {
                 int episode = ++_reactionEpisodeSequence;
                 _reactionEpisode[idx] = episode;
                 _reactionVisibleAt[idx] = now;
                 Logger.LogInformation(
-                    "[ReactionDelayDiag] acquire idx={Idx} episode={Episode} assignedMs={AssignedMs} delayMs={DelayMs} visibleAt={VisibleAt} readyAt={ReadyAt}",
+                    "[ReactionDelayDiag] acquire idx={Idx} episode={Episode} assignedMs={AssignedMs} delayMs={DelayMs} visibleAt={VisibleAt} readyAt={ReadyAt} invisibleForMs={InvisibleForMs} prearmed={Prearmed}",
                     idx, episode, assignedMs, Math.Round((nextReadyAt - now) * 1000f, 1),
-                    Math.Round(now, 3), Math.Round(nextReadyAt, 3));
+                    Math.Round(now, 3), Math.Round(nextReadyAt, 3), invisibleForMs, prearmed);
             }
         }
         else if (!visible)
@@ -226,6 +236,16 @@ public partial class BotState
             _fireReadyAt.Remove(idx);
             _reactionEpisode.Remove(idx);
             _reactionVisibleAt.Remove(idx);
+            if (wasVisible)
+            {
+                _enemyVisibleLostAt[idx] = now;
+                if (Config.EnableReactionDelayDiagnostics && suppressionMs > 0)
+                {
+                    Logger.LogInformation(
+                        "[ReactionDelayDiag] lose idx={Idx} visibleLostAt={VisibleLostAt} suppressionUntil={SuppressionUntil}",
+                        idx, Math.Round(now, 3), Math.Round(now + suppressionSeconds, 3));
+                }
+            }
         }
 
         _prevEnemyVisible[idx] = visible;
@@ -234,8 +254,29 @@ public partial class BotState
         float readyAt = 0.0f;
         if (visible && _fireReadyAt.TryGetValue(idx, out readyAt) && now < readyAt)
             delaying = true;
-        isRapidFiring = !delaying;
-        fireWeaponTimestamp = delaying ? readyAt : 0.0f;
+
+        bool reacquireSuppressing = false;
+        if (!visible && suppressionMs > 0
+            && _enemyVisibleLostAt.TryGetValue(idx, out float suppressionStartedAt))
+        {
+            reacquireSuppressing = now - suppressionStartedAt <= suppressionSeconds;
+        }
+
+        if (delaying)
+        {
+            isRapidFiring = false;
+            fireWeaponTimestamp = readyAt;
+        }
+        else if (reacquireSuppressing)
+        {
+            isRapidFiring = false;
+            fireWeaponTimestamp = now + assignedMs / 1000f;
+        }
+        else
+        {
+            isRapidFiring = true;
+            fireWeaponTimestamp = 0.0f;
+        }
     }
 
     private void RecordReactionDelayFire(CCSPlayerController shooter, CCSPlayerPawn pawn, CCSBot bot, int idx)
@@ -254,10 +295,19 @@ public partial class BotState
             if (now - lastUnmatchedLogAt < 2.0f)
                 return;
             _reactionUnmatchedFireLogAt[idx] = now;
+            double sinceLossMs = -1.0;
+            bool suppressionActive = false;
+            if (_enemyVisibleLostAt.TryGetValue(idx, out float visibleLostAt))
+            {
+                sinceLossMs = Math.Round((now - visibleLostAt) * 1000f, 1);
+                int suppressionMs = Config.ReactionDelay?.ReacquireSuppressionMilliseconds ?? 0;
+                suppressionActive = suppressionMs > 0 && sinceLossMs <= suppressionMs;
+            }
             Logger.LogInformation(
-                "[ReactionDelayDiag] fire-unmatched idx={Idx} name={Name} weapon={Weapon} assignedMs={AssignedMs} rapid={Rapid} fireTs={FireTs} fireAt={FireAt}",
+                "[ReactionDelayDiag] fire-unmatched idx={Idx} name={Name} weapon={Weapon} assignedMs={AssignedMs} rapid={Rapid} fireTs={FireTs} fireAt={FireAt} sinceLossMs={SinceLossMs} suppressionActive={SuppressionActive}",
                 idx, shooter.PlayerName, weapon, _reactionMs.GetValueOrDefault(idx, 0),
-                bot.IsRapidFiring, Math.Round(bot.FireWeaponTimestamp, 3), Math.Round(now, 3));
+                bot.IsRapidFiring, Math.Round(bot.FireWeaponTimestamp, 3), Math.Round(now, 3),
+                sinceLossMs, suppressionActive);
             return;
         }
 
@@ -285,5 +335,6 @@ public partial class BotState
         _reactionEpisode.Clear();
         _reactionLoggedEpisode.Clear();
         _reactionUnmatchedFireLogAt.Clear();
+        _enemyVisibleLostAt.Clear();
     }
 }

@@ -26,6 +26,9 @@ public sealed class ReactionDelaySettings
     /// </summary>
     [JsonPropertyName("JitterPercent")]
     public float JitterPercent { get; set; } = 5f;
+
+    [JsonPropertyName("ReacquireSuppressionMilliseconds")]
+    public int ReacquireSuppressionMilliseconds { get; set; } = 0;
 }
 
 public sealed class StuckLoopSettings

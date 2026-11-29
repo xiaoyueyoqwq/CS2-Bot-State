@@ -7,7 +7,7 @@ namespace BotState;
 public partial class BotState : BasePlugin, IPluginConfig<BotStateConfig>
 {
     public override string ModuleName => "Smarter-Bot";
-    public override string ModuleVersion => "1.10.6+fork.2";
+    public override string ModuleVersion => "1.10.6+fork.3";
     public override string ModuleAuthor => "ed0ard & XBribo & unicbm";
     public override string ModuleDescription => "Make bots smarter";
 
@@ -72,6 +72,14 @@ public partial class BotState : BasePlugin, IPluginConfig<BotStateConfig>
         reaction.MinMilliseconds = minMs;
         reaction.MaxMilliseconds = maxMs;
         reaction.JitterPercent = jitter;
+        int reacquireSuppressionMs = Math.Clamp(reaction.ReacquireSuppressionMilliseconds, 0, 5000);
+        if (reacquireSuppressionMs != reaction.ReacquireSuppressionMilliseconds)
+        {
+            Logger.LogWarning(
+                "ReactionDelay.ReacquireSuppressionMilliseconds {Requested} is outside 0–5000; clamped to {Effective}.",
+                reaction.ReacquireSuppressionMilliseconds, reacquireSuppressionMs);
+        }
+        reaction.ReacquireSuppressionMilliseconds = reacquireSuppressionMs;
 
         int abandon = Math.Clamp(Config.StuckLoop.AbandonAfterAttempts, 1, 8);
         if (abandon != Config.StuckLoop.AbandonAfterAttempts)
