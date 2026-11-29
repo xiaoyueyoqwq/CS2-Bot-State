@@ -1,6 +1,7 @@
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Modules.Utils;
+using Microsoft.Extensions.Logging;
 
 namespace BotState;
 
@@ -10,6 +11,11 @@ public partial class BotState
     private readonly Dictionary<int, float> _fireReadyAt = new();
     private readonly Dictionary<int, bool> _prevEnemyVisible = new();
     private readonly HashSet<int> _usedReactionMs = new();
+    private readonly Dictionary<int, float> _reactionVisibleAt = new();
+    private readonly Dictionary<int, int> _reactionEpisode = new();
+    private readonly Dictionary<int, int> _reactionLoggedEpisode = new();
+    private readonly Dictionary<int, float> _reactionUnmatchedFireLogAt = new();
+    private int _reactionEpisodeSequence;
 
     // Resets the Bot's look-around bookkeeping so it can reacquire threats
     private static void ResetLookAroundForBot(CCSPlayerController? player)
@@ -176,6 +182,12 @@ public partial class BotState
             chosen = minMs + _random.Next(span);
 
         _reactionMs[idx] = chosen;
+        if (Config.EnableReactionDelayDiagnostics)
+        {
+            Logger.LogInformation(
+                "[ReactionDelayDiag] assign idx={Idx} reactionMs={ReactionMs} rangeMinMs={MinMs} rangeMaxMs={MaxMs}",
+                idx, chosen, minMs, maxMs);
+        }
         return chosen;
     }
 
@@ -196,11 +208,24 @@ public partial class BotState
         if (visible && !wasVisible)
         {
             float jitter = 1f + ((float)_random.NextDouble() * 2f - 1f) * jitterFrac;
-            _fireReadyAt[idx] = now + assignedMs / 1000f * jitter;
+            float nextReadyAt = now + assignedMs / 1000f * jitter;
+            _fireReadyAt[idx] = nextReadyAt;
+            if (Config.EnableReactionDelayDiagnostics)
+            {
+                int episode = ++_reactionEpisodeSequence;
+                _reactionEpisode[idx] = episode;
+                _reactionVisibleAt[idx] = now;
+                Logger.LogInformation(
+                    "[ReactionDelayDiag] acquire idx={Idx} episode={Episode} assignedMs={AssignedMs} delayMs={DelayMs} visibleAt={VisibleAt} readyAt={ReadyAt}",
+                    idx, episode, assignedMs, Math.Round((nextReadyAt - now) * 1000f, 1),
+                    Math.Round(now, 3), Math.Round(nextReadyAt, 3));
+            }
         }
         else if (!visible)
         {
             _fireReadyAt.Remove(idx);
+            _reactionEpisode.Remove(idx);
+            _reactionVisibleAt.Remove(idx);
         }
 
         _prevEnemyVisible[idx] = visible;
@@ -213,11 +238,52 @@ public partial class BotState
         fireWeaponTimestamp = delaying ? readyAt : 0.0f;
     }
 
+    private void RecordReactionDelayFire(CCSPlayerController shooter, CCSPlayerPawn pawn, CCSBot bot, int idx)
+    {
+        if (!Config.EnableReactionDelayDiagnostics)
+            return;
+
+        float now = Server.CurrentTime;
+        string weapon = pawn.WeaponServices?.ActiveWeapon?.Value?.DesignerName ?? "unknown";
+        if (!_reactionEpisode.TryGetValue(idx, out int episode)
+            || !_reactionVisibleAt.TryGetValue(idx, out float visibleAt))
+        {
+            if (!bot.IsEnemyVisible)
+                return;
+            float lastUnmatchedLogAt = _reactionUnmatchedFireLogAt.GetValueOrDefault(idx, float.MinValue);
+            if (now - lastUnmatchedLogAt < 2.0f)
+                return;
+            _reactionUnmatchedFireLogAt[idx] = now;
+            Logger.LogInformation(
+                "[ReactionDelayDiag] fire-unmatched idx={Idx} name={Name} weapon={Weapon} assignedMs={AssignedMs} rapid={Rapid} fireTs={FireTs} fireAt={FireAt}",
+                idx, shooter.PlayerName, weapon, _reactionMs.GetValueOrDefault(idx, 0),
+                bot.IsRapidFiring, Math.Round(bot.FireWeaponTimestamp, 3), Math.Round(now, 3));
+            return;
+        }
+
+        if (_reactionLoggedEpisode.TryGetValue(idx, out int loggedEpisode) && loggedEpisode == episode)
+            return;
+
+        float readyAt = _fireReadyAt.GetValueOrDefault(idx, 0f);
+        double visibleToFireMs = Math.Round((now - visibleAt) * 1000f, 1);
+        double readyDeltaMs = readyAt > 0f ? Math.Round((now - readyAt) * 1000f, 1) : double.NaN;
+        Logger.LogInformation(
+            "[ReactionDelayDiag] fire idx={Idx} name={Name} episode={Episode} weapon={Weapon} assignedMs={AssignedMs} visibleToFireMs={VisibleToFireMs} readyDeltaMs={ReadyDeltaMs} visibleAt={VisibleAt} readyAt={ReadyAt} fireAt={FireAt} rapid={Rapid} fireTs={FireTs}",
+            idx, shooter.PlayerName, episode, weapon, _reactionMs.GetValueOrDefault(idx, 0),
+            visibleToFireMs, readyDeltaMs, Math.Round(visibleAt, 3), Math.Round(readyAt, 3),
+            Math.Round(now, 3), bot.IsRapidFiring, Math.Round(bot.FireWeaponTimestamp, 3));
+        _reactionLoggedEpisode[idx] = episode;
+    }
+
     private void ResetReactionRoundState()
     {
         _reactionMs.Clear();
         _fireReadyAt.Clear();
         _prevEnemyVisible.Clear();
         _usedReactionMs.Clear();
+        _reactionVisibleAt.Clear();
+        _reactionEpisode.Clear();
+        _reactionLoggedEpisode.Clear();
+        _reactionUnmatchedFireLogAt.Clear();
     }
 }

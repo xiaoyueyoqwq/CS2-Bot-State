@@ -63,6 +63,9 @@ public sealed class BotStateConfig : BasePluginConfig
     [JsonPropertyName("ReactionDelay")]
     public ReactionDelaySettings ReactionDelay { get; set; } = new();
 
+    [JsonPropertyName("EnableReactionDelayDiagnostics")]
+    public bool EnableReactionDelayDiagnostics { get; set; } = false;
+
     /// <summary>
     /// When true, stop the per-tick stuck-jump wipe and abandon an
     /// unreachable look/hiding target after repeated failed unstuck bumps.

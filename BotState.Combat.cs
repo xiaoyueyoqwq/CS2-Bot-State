@@ -23,6 +23,7 @@ public partial class BotState
 
         var bot = pawn.Bot;
         if (bot == null) return HookResult.Continue;
+        RecordReactionDelayFire(shooter, pawn, bot, idx);
         // Sniper Peek
         _hasFiredThisAttack.Add(idx);
 

@@ -7,7 +7,7 @@ namespace BotState;
 public partial class BotState : BasePlugin, IPluginConfig<BotStateConfig>
 {
     public override string ModuleName => "Smarter-Bot";
-    public override string ModuleVersion => "1.10.6+fork.1";
+    public override string ModuleVersion => "1.10.6+fork.2";
     public override string ModuleAuthor => "ed0ard & XBribo & unicbm";
     public override string ModuleDescription => "Make bots smarter";
 
